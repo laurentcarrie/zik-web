@@ -175,6 +175,31 @@ impl Storage {
         }
     }
 
+    /// Copy the files under `prefix` into `dest` for a re-index, keeping their
+    /// relative paths. The Audacity projects backed up next to the songs are
+    /// left out: the index does not need them, and they weigh gigabytes.
+    pub async fn download_sources(
+        &self,
+        prefix: &str,
+        dest: &std::path::Path,
+    ) -> StorageResult<()> {
+        let dir = format!("{}/", prefix.trim_end_matches('/'));
+        for key in self.list_keys(&dir).await? {
+            let Some(relative) = key.strip_prefix(&dir) else {
+                continue;
+            };
+            if relative.is_empty() || relative.ends_with('/') || is_audacity_project(relative) {
+                continue;
+            }
+            let path = dest.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, self.get_bytes(&key).await?)?;
+        }
+        Ok(())
+    }
+
     /// Build a public URL for a given key.
     /// S3: CloudFront URL serving the raw object. Local: served raw (with a
     /// content-type inferred from the extension) through the /api/content/ endpoint.
@@ -218,6 +243,14 @@ impl Storage {
     }
 }
 
+/// `.aup3`, and the `.aup3-wal` / `.aup3-shm` files of an open project.
+fn is_audacity_project(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.starts_with("aup3"))
+}
+
 fn collect_keys_recursive(
     dir: &std::path::Path,
     root: &std::path::Path,
@@ -233,4 +266,30 @@ fn collect_keys_recursive(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod download_sources_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn audacity_projects_are_not_downloaded() {
+        let source = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let song = source.path().join("songs/a/b");
+        std::fs::create_dir_all(&song).unwrap();
+        for name in ["song.yml", "song.mp3", "x.aup3", "x.aup3-wal", "x.aup3-shm"] {
+            std::fs::write(song.join(name), name).unwrap();
+        }
+        let storage = Storage::Local {
+            root: source.path().to_path_buf(),
+        };
+        storage.download_sources("songs", dest.path()).await.unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(dest.path().join("a/b"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["song.mp3", "song.yml"]);
+    }
 }

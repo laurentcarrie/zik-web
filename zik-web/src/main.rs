@@ -2475,7 +2475,7 @@ async fn api_world(
         root.join("songs")
     } else {
         // S3 mode: download songs to temp directory
-        use band_songbook::storage::{StoragePath, download_to_local};
+        use band_songbook::storage::StoragePath;
 
         let srcdir = format!("{}/songs", state.srcdir_prefix);
         let srcdir_path = StoragePath::parse(&srcdir).map_err(|e| {
@@ -2498,7 +2498,24 @@ async fn api_world(
             )
         })?;
 
-        download_to_local(&srcdir_path, temp_dir.path())
+        let (StoragePath::S3 { bucket, prefix }, Storage::S3 { client, .. }) =
+            (srcdir_path, &state.storage)
+        else {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(WorldResponse {
+                    success: false,
+                    message: format!("Invalid srcdir: {srcdir}"),
+                }),
+            ));
+        };
+        let sources = Storage::S3 {
+            client: client.clone(),
+            bucket,
+            root: String::new(),
+        };
+        sources
+            .download_sources(&prefix, temp_dir.path())
             .await
             .map_err(|e| {
                 (
