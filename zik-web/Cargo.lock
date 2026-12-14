@@ -4933,7 +4933,7 @@ dependencies = [
 
 [[package]]
 name = "zik-web"
-version = "0.25.35"
+version = "0.25.36"
 dependencies = [
  "aws-config",
  "aws-sdk-cloudwatchlogs",
