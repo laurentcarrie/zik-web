@@ -2467,6 +2467,9 @@ struct WorldResponse {
 async fn api_world(
     State(state): State<AppState>,
 ) -> Result<Json<WorldResponse>, (StatusCode, Json<WorldResponse>)> {
+    // Holds the copy made from S3: the directory is deleted when this is dropped,
+    // at the end of the request, on success as on error
+    let mut download_dir: Option<tempfile::TempDir> = None;
     let songs_dir = if state.storage.is_local() {
         // Local mode: songs are already on disk
         let Storage::Local { ref root } = state.storage else {
@@ -2527,13 +2530,13 @@ async fn api_world(
                 )
             })?;
 
-        // Leak the tempdir so it doesn't get cleaned up before world_of_srcdir finishes
         let path = temp_dir.path().to_path_buf();
-        std::mem::forget(temp_dir);
+        download_dir = Some(temp_dir);
         path
     };
 
     let world = band_songbook::world_of_srcdir(&songs_dir);
+    drop(download_dir);
 
     // Serialize to YAML
     let yaml_content = serde_yaml::to_string(&world).map_err(|e| {
